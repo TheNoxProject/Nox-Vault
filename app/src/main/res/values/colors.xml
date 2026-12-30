@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#000000</color>
+    <color name="icon_nox_bg">#24282F</color>
+    <color name="icon_home_bg">#3B4A5A</color>
+    <color name="icon_settings_bg">#3A3D42</color>
+    <color name="icon_sim_bg">#3E5244</color>
+    <color name="icon_device_bg">#4A4338</color>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Name shown in phone Settings, Device Admin screens and notifications. -->
+    <string name="app_name">Device Service</string>
+    <string name="label_nox">Nox Vault</string>
+    <string name="label_home">Home</string>
+    <string name="label_settings">System Settings</string>
+    <string name="label_sim">SIM Settings</string>
+    <string name="label_device">My Device</string>
+    <string name="admin_description">Optional protection that prevents this service from being removed by accident.</string>
+</resources>
