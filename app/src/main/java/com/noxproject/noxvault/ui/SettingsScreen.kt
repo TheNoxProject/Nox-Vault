@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -327,13 +329,7 @@ private fun DisguisePage(activity: MainActivity, prefs: SecurePrefs) {
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(d.swatch))
-                        .border(1.dp, NoxColors.Line, RoundedCornerShape(8.dp))
-                )
+                DisguiseIcon(d)
                 Spacer(Modifier.width(14.dp))
                 Text(d.label, color = NoxColors.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 if (d == current) Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
@@ -506,5 +502,27 @@ private fun AboutPage() {
     ) {
         Text("Developed by", color = NoxColors.Slate, fontSize = 11.sp)
         Text("Priyam Rai", color = Color.White, fontSize = 14.sp)
+    }
+}
+
+/** Shows the real launcher icon of each disguise (adaptive icons are rendered through a bitmap). */
+@Composable
+private fun DisguiseIcon(d: Disguise) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val res = when (d) {
+        Disguise.NOX -> com.noxproject.noxvault.R.mipmap.ic_nox
+        Disguise.HOME -> com.noxproject.noxvault.R.mipmap.ic_home
+        Disguise.SYSTEM_SETTINGS -> com.noxproject.noxvault.R.mipmap.ic_settings
+        Disguise.SIM_SETTINGS -> com.noxproject.noxvault.R.mipmap.ic_sim
+        Disguise.MY_DEVICE -> com.noxproject.noxvault.R.mipmap.ic_device
+    }
+    val bmp = remember(res) {
+        try {
+            androidx.core.content.ContextCompat.getDrawable(ctx, res)
+                ?.let { it.toBitmap(144, 144).asImageBitmap() }
+        } catch (e: Exception) { null }
+    }
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(d.swatch))) {
+        if (bmp != null) androidx.compose.foundation.Image(bmp, contentDescription = null, modifier = Modifier.size(44.dp))
     }
 }

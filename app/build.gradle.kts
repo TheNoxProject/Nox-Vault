@@ -12,8 +12,22 @@ android {
         applicationId = "com.noxproject.noxvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-beta"
+        versionCode = 10
+        versionName = "1.0.0"
+    }
+
+    // Release signing: the CI workflow supplies KS_PATH and KS_PASS (alias and key password are fixed internally).
+    val ksPath = System.getenv("KS_PATH")
+    val ksPass = System.getenv("KS_PASS")
+    if (!ksPath.isNullOrBlank() && !ksPass.isNullOrBlank()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = "nox"
+                keyPassword = ksPass
+            }
+        }
     }
 
     buildTypes {
@@ -24,7 +38,7 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signing config is added at stable-release time (kept out of beta on purpose).
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 

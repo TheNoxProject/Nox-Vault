@@ -1,4 +1,4 @@
-name: Build Nox Vault (beta APK)
+name: Build Nox Vault (release APK)
 
 on:
   push:
@@ -23,25 +23,58 @@ jobs:
         run: |
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
-          echo "Using $SDKMANAGER"
           yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > /dev/null || true
           "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
           echo "sdk.dir=$SDK" > local.properties
 
+      # Uses the KEYSTORE_B64 + KS_PASS repository secrets when both exist.
+      # Otherwise it generates a new keystore and publishes it (base64 + password) as a private artifact,
+      # so you can add those two values as secrets once and every later build is signed with the same key.
+      - name: Signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS_SECRET: ${{ secrets.KS_PASS }}
+        run: |
+          KS="$RUNNER_TEMP/nox-release.jks"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS_SECRET" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            PASS="$KS_PASS_SECRET"
+            echo "GENERATED_KEY=false" >> "$GITHUB_ENV"
+          else
+            PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -keystore "$KS" -alias nox -keyalg RSA -keysize 2048 -validity 36500 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=Nox Vault, O=TheNoxProject" > /dev/null 2>&1
+            mkdir -p keyinfo
+            base64 -w 0 "$KS" > keyinfo/KEYSTORE_B64.txt
+            printf '%s' "$PASS" > keyinfo/KS_PASS.txt
+            echo "GENERATED_KEY=true" >> "$GITHUB_ENV"
+          fi
+          echo "::add-mask::$PASS"
+          echo "KS_PATH=$KS" >> "$GITHUB_ENV"
+          echo "KS_PASS=$PASS" >> "$GITHUB_ENV"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build release APK
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/NoxVault-beta-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/NoxVault-1.0.0-${GITHUB_RUN_NUMBER}.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NoxVault-beta-${{ github.run_number }}
+          name: NoxVault-${{ github.run_number }}
           path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Upload new signing key (only when generated)
+        if: env.GENERATED_KEY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIGNING-KEY-add-as-secrets-${{ github.run_number }}
+          path: keyinfo/*
           if-no-files-found: error
