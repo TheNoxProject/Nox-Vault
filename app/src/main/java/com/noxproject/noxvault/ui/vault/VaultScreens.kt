@@ -188,7 +188,7 @@ fun VaultRoot(activity: MainActivity, prefs: SecurePrefs, onExit: () -> Unit, on
 // ============================================================================================ small helpers
 
 @Composable
-private fun VDialog(
+internal fun VDialog(
     title: String,
     onDismiss: () -> Unit,
     confirmText: String?,
@@ -211,7 +211,7 @@ private fun VDialog(
 }
 
 @Composable
-private fun Body(text: String) {
+internal fun Body(text: String) {
     Text(text, color = NoxColors.Slate, fontSize = 14.sp, lineHeight = 20.sp)
 }
 
@@ -246,7 +246,7 @@ private class OpenMedia : ActivityResultContract<Array<String>, List<Uri>>() {
 private enum class Cat(val label: String) { ALL("All"), PHOTOS("Photos"), VIDEOS("Videos"), DOCS("Docs"), BIN("Bin") }
 
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     Text(
         label,
@@ -464,6 +464,7 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
     var confirmDelete by remember { mutableStateOf<List<VaultItem>?>(null) }
     var blockedAction by remember { mutableStateOf<String?>(null) }
     var confirmEmptyBin by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<VaultItem?>(null) }
     var pendingSave by remember { mutableStateOf<List<VaultItem>>(emptyList()) }
 
     var cat by remember { mutableStateOf(Cat.ALL) }
@@ -610,7 +611,7 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
         selected = emptySet()
     }
 
-    val immersiveNow = viewerId != null
+    val immersiveNow = viewerId != null || editing != null
     DisposableEffect(immersiveNow) {
         Session.immersive = immersiveNow
         onDispose { Session.immersive = false }
@@ -618,6 +619,7 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
 
     BackHandler(enabled = true) {
         when {
+            editing != null -> editing = null
             reauth != null -> reauth = null
             viewerId != null -> viewerId = null
             showSettings -> showSettings = false
@@ -782,7 +784,19 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                 items = ordered.filter { !it.isDoc },
                 startId = vid,
                 onClose = { viewerId = null },
-                onDelete = { confirmDelete = listOf(it) }
+                onDelete = { confirmDelete = listOf(it) },
+                onEdit = { editing = it }
+            )
+        }
+        editing?.let { target ->
+            PhotoEditor(
+                vault = vault,
+                item = target,
+                onClose = { editing = null },
+                onSaved = { replaced ->
+                    editing = null
+                    if (replaced) viewerId = null
+                }
             )
         }
 

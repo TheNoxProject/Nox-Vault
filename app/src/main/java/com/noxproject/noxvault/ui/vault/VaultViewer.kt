@@ -79,7 +79,8 @@ fun VaultViewer(
     items: List<VaultItem>,
     startId: String,
     onClose: () -> Unit,
-    onDelete: (VaultItem) -> Unit
+    onDelete: (VaultItem) -> Unit,
+    onEdit: (VaultItem) -> Unit
 ) {
     // Close when nothing is left (done in an effect, never directly during composition).
     LaunchedEffect(items.isEmpty()) { if (items.isEmpty()) onClose() }
@@ -121,6 +122,9 @@ fun VaultViewer(
                     "${pager.currentPage + 1} / ${items.size}",
                     color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f)
                 )
+                if (current != null && current.isImage) {
+                    TextButton(onClick = { onEdit(current) }) { Text("Edit", color = Color.White) }
+                }
                 if (current != null) {
                     IconButton(onClick = { onDelete(current) }) { Icon(Icons.Filled.Delete, "Delete", tint = NoxColors.Danger) }
                 }

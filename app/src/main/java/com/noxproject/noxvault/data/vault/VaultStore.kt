@@ -411,6 +411,38 @@ class VaultStore private constructor(private val app: Context) {
         return if (deg != 0f) Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true) else bmp
     }
 
+    /** Saves an edited photo. With [replace] the original item is swapped out (keeping its place), otherwise it is added as a copy. */
+    fun saveEdited(bmp: Bitmap, original: VaultItem, replace: Boolean): VaultItem {
+        val key = requireKey()
+        val id = UUID.randomUUID().toString()
+        itemsDir.mkdirs()
+        val bos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 92, bos)
+        val bytes = bos.toByteArray()
+        val tmp = File(itemsDir, "$id.tmp")
+        try {
+            BufferedOutputStream(FileOutputStream(tmp)).use { VaultCrypto.encrypt(key, ByteArrayInputStream(bytes), it) }
+            if (!tmp.renameTo(fileOf(id))) throw IOException("Could not store file")
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+        try { thumbOf(id).writeBytes(VaultCrypto.encryptBytes(key, toJpeg(bmp, 360))) } catch (_: Exception) { }
+        val stem = original.name.substringBeforeLast('.', original.name)
+        val name = if (replace) "$stem.jpg" else "${stem}_edited.jpg"
+        val item = VaultItem(id, name, "image/jpeg", bytes.size.toLong(), if (replace) original.added else System.currentTimeMillis(), false, 0L)
+        synchronized(this) {
+            items = if (replace) items.map { if (it.id == original.id) item else it } else items + item
+            saveIndex()
+        }
+        if (replace) {
+            fileOf(original.id).delete()
+            thumbOf(original.id).delete()
+            thumbs.remove(original.id)
+        }
+        return item
+    }
+
     @Synchronized
     fun trash(ids: Set<String>) {
         val now = System.currentTimeMillis()
