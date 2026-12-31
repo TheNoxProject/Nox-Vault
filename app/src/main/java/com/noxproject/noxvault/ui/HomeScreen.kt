@@ -62,7 +62,8 @@ fun HomeScreen(
     activity: FragmentActivity,
     prefs: SecurePrefs,
     onOpenSettings: () -> Unit,
-    onOpenIntruderLog: () -> Unit
+    onOpenIntruderLog: () -> Unit,
+    onOpenVault: () -> Unit
 ) {
     val ctx: Context = activity
     val locked = remember { mutableStateMapOf<String, Boolean>().apply { prefs.lockedPackages().forEach { put(it, true) } } }
@@ -110,6 +111,17 @@ fun HomeScreen(
                     Text("$unseen new security event${if (unseen == 1) "" else "s"}", color = NoxColors.Warn, fontSize = 15.sp)
                     Text("Tap to see failed unlock attempts.", color = NoxColors.Slate, fontSize = 12.sp)
                 }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(10.dp))
+            NoxCard(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpenVault)) {
+                Text("Photo Vault", color = NoxColors.Text, fontSize = 17.sp)
+                Text(
+                    "Encrypted photos and videos. Opens only with your PIN or fingerprint.",
+                    color = NoxColors.Slate, fontSize = 12.sp, lineHeight = 16.sp
+                )
             }
         }
 

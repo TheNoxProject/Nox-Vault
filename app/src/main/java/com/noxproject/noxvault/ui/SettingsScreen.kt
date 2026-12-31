@@ -44,6 +44,7 @@ import com.noxproject.noxvault.data.IntruderEntry
 import com.noxproject.noxvault.data.IntruderKind
 import com.noxproject.noxvault.data.RelockRule
 import com.noxproject.noxvault.data.SecurePrefs
+import com.noxproject.noxvault.data.vault.VaultStore
 import com.noxproject.noxvault.receiver.NoxDeviceAdminReceiver
 import com.noxproject.noxvault.service.AppLockService
 import com.noxproject.noxvault.ui.theme.NoxAccentNames
@@ -124,6 +125,7 @@ private enum class SecuritySub { NONE, CHANGE_PIN, NEW_KEY, QUESTION }
 
 @Composable
 private fun SecurityPage(activity: FragmentActivity, prefs: SecurePrefs) {
+    val scope = rememberCoroutineScope()
     var sub by remember { mutableStateOf(SecuritySub.NONE) }
     var fingerprint by remember { mutableStateOf(prefs.fingerprintEnabled) }
     var fallback by remember { mutableStateOf(prefs.deviceLockFallback) }
@@ -138,9 +140,11 @@ private fun SecurityPage(activity: FragmentActivity, prefs: SecurePrefs) {
             NoxCard {
                 Text("Change PIN", color = NoxColors.Text, fontSize = 17.sp)
                 Spacer(Modifier.height(10.dp))
-                PinGate(prefs) {
+                PinGate(prefs) { oldPin ->
                     PinSetupForm("Save new PIN") { pin ->
                         prefs.setPin(pin)
+                        // Keep the Photo Vault's PIN wrap in step (the old PIN is known right now).
+                        scope.launch(Dispatchers.Default) { VaultStore.get(activity).onPinChanged(oldPin, pin, prefs) }
                         sub = SecuritySub.NONE
                     }
                 }
@@ -265,14 +269,14 @@ private fun SecurityPage(activity: FragmentActivity, prefs: SecurePrefs) {
 
 /** Asks for the current PIN before showing sensitive controls. Shares the app-wide attempt limiter. */
 @Composable
-private fun PinGate(prefs: SecurePrefs, content: @Composable () -> Unit) {
+private fun PinGate(prefs: SecurePrefs, content: @Composable (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var verified by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     if (verified) {
-        content()
+        content(pin)
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PinField("Current PIN", pin) { pin = it; error = null }

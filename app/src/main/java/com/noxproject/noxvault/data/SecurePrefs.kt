@@ -192,6 +192,11 @@ class SecurePrefs private constructor(private val app: Context) {
         get() = sp.getBoolean("protection", true)
         set(v) = sp.edit().putBoolean("protection", v).apply()
 
+    /** True after the app PIN was reset without the vault open: the vault still needs the old PIN or fingerprint. */
+    var vaultPinStale: Boolean
+        get() = sp.getBoolean("vault_pin_stale", false)
+        set(v) = sp.edit().putBoolean("vault_pin_stale", v).apply()
+
     var accent: Int
         get() = sp.getInt("accent", 0).coerceIn(0, 3)
         set(v) = sp.edit().putInt("accent", v).apply()

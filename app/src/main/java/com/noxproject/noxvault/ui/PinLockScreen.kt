@@ -56,6 +56,7 @@ import com.noxproject.noxvault.BuildConfig
 import com.noxproject.noxvault.R
 import com.noxproject.noxvault.data.IntruderKind
 import com.noxproject.noxvault.data.SecurePrefs
+import com.noxproject.noxvault.data.vault.VaultStore
 import com.noxproject.noxvault.ui.theme.NoxColors
 import com.noxproject.noxvault.util.BiometricHelper
 import kotlinx.coroutines.Dispatchers
@@ -484,6 +485,7 @@ private fun ModeChip(text: String, selected: Boolean, onClick: () -> Unit) {
 /** Shown after recovery verification or the device-lock fallback succeeded. */
 @Composable
 private fun ResetPinScreen(prefs: SecurePrefs, targetName: String, onDone: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(
             modifier = Modifier
@@ -501,6 +503,8 @@ private fun ResetPinScreen(prefs: SecurePrefs, targetName: String, onDone: () ->
             Spacer(Modifier.height(20.dp))
             PinSetupForm(buttonText = "Save new PIN") { pin ->
                 prefs.setPin(pin)
+                // The Photo Vault keeps its old PIN wrap; recovery can never open it.
+                if (VaultStore.get(ctx).isSetUp()) prefs.vaultPinStale = true
                 prefs.registerSuccess()
                 prefs.logIntruder(IntruderKind.PIN_RESET, targetName)
                 onDone()

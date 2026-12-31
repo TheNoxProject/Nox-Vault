@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -19,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import com.noxproject.noxvault.data.SecurePrefs
+import com.noxproject.noxvault.data.vault.VaultStore
 import com.noxproject.noxvault.service.AppLockService
 import com.noxproject.noxvault.ui.AppRoot
 import com.noxproject.noxvault.ui.OnboardingScreen
@@ -44,8 +46,25 @@ class MainActivity : FragmentActivity() {
         setContent { NoxApp() }
     }
 
+    /** FLAG_SECURE stays on everywhere, except while the vault is open and the user switched the screenshot block off. */
+    fun applyWindowSecurity() {
+        val vault = VaultStore.get(this)
+        if (vault.isOpen && !vault.screenshotBlock) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    override fun onPause() {
+        // Never leave a window unprotected while the app is going to the background (Recents thumbnail).
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        applyWindowSecurity()
         updateTaskLabel()
         // A leftover cover (e.g. decoy) must never sit on top of Nox Vault itself.
         AppLockService.overlay?.hide()
@@ -61,6 +80,10 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (isFinishing) BiometricHelper.reset()
+        if (!isChangingConfigurations && !BiometricHelper.busy) {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            VaultStore.get(this).onAppStopped(pm.isInteractive)
+        }
         if (!isChangingConfigurations && !BiometricHelper.busy && !Session.shouldKeepUnlockedOnStop()) {
             Session.unlocked = false
         }
