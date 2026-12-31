@@ -25,6 +25,11 @@ enum class PhotoFilter(val label: String) {
 /** A pen stroke in coordinates normalised to the final image (0..1). [width] is a fraction of the shorter side. */
 class EditStroke(val color: Int, val width: Float, val points: List<PointF>)
 
+enum class ObscureMode(val label: String) { PIXELATE("Pixelate"), BLUR("Blur"), BLACK("Black out") }
+
+/** A rectangle (0..1 of the final image) to hide. */
+data class EditRegion(val l: Float, val t: Float, val r: Float, val b: Float, val mode: ObscureMode)
+
 data class EditState(
     val rotation: Int = 0,
     val flipH: Boolean = false,
@@ -33,6 +38,7 @@ data class EditState(
     val brightness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
+    val regions: List<EditRegion> = emptyList(),
     val strokes: List<EditStroke> = emptyList()
 )
 
@@ -123,6 +129,32 @@ object PhotoEdit {
             paint.colorFilter = ColorMatrixColorFilter(cm)
         }
         canvas.drawBitmap(b, 0f, 0f, paint)
+
+        for (reg in s.regions) {
+            val w = out.width
+            val h = out.height
+            val l = (minOf(reg.l, reg.r) * w).toInt().coerceIn(0, w - 1)
+            val t = (minOf(reg.t, reg.b) * h).toInt().coerceIn(0, h - 1)
+            val rw = ((maxOf(reg.l, reg.r) * w).toInt() - l).coerceIn(1, w - l)
+            val rh = ((maxOf(reg.t, reg.b) * h).toInt() - t).coerceIn(1, h - t)
+            when (reg.mode) {
+                ObscureMode.BLACK -> canvas.drawRect(
+                    l.toFloat(), t.toFloat(), (l + rw).toFloat(), (t + rh).toFloat(),
+                    Paint().apply { color = android.graphics.Color.BLACK }
+                )
+                else -> {
+                    val sub = Bitmap.createBitmap(out, l, t, rw, rh)
+                    val side = minOf(w, h)
+                    val blur = reg.mode == ObscureMode.BLUR
+                    val step = if (blur) maxOf(12f, side * 0.04f) else maxOf(8f, side * 0.035f)
+                    val sw = maxOf(1, (rw / step).toInt())
+                    val sh = maxOf(1, (rh / step).toInt())
+                    val small = Bitmap.createScaledBitmap(sub, sw, sh, blur)
+                    val big = Bitmap.createScaledBitmap(small, rw, rh, blur)
+                    canvas.drawBitmap(big, l.toFloat(), t.toFloat(), null)
+                }
+            }
+        }
 
         if (withStrokes && s.strokes.isNotEmpty()) {
             val w = out.width.toFloat()

@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noxproject.noxvault.data.vault.CropPreset
+import com.noxproject.noxvault.data.vault.EditRegion
 import com.noxproject.noxvault.data.vault.EditState
+import com.noxproject.noxvault.data.vault.ObscureMode
 import com.noxproject.noxvault.data.vault.EditStroke
 import com.noxproject.noxvault.data.vault.PhotoEdit
 import com.noxproject.noxvault.data.vault.PhotoFilter
@@ -75,7 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Tool(val label: String) { CROP("Crop"), ROTATE("Rotate"), ADJUST("Adjust"), FILTERS("Filters"), DRAW("Draw") }
+private enum class Tool(val label: String) { CROP("Crop"), ROTATE("Rotate"), ADJUST("Adjust"), FILTERS("Filters"), DRAW("Draw"), HIDE("Hide") }
 
 private val PenColors = listOf(Color.White, Color(0xFFE0605E), Color(0xFFB5946B), Color(0xFF6B8EAE), Color(0xFF7A9E7E), Color.Black)
 
@@ -100,6 +102,9 @@ fun PhotoEditor(vault: VaultStore, item: VaultItem, onClose: () -> Unit, onSaved
     var penColor by remember { mutableStateOf(PenColors[1]) }
     var penWidth by remember { mutableFloatStateOf(0.012f) }
     var current by remember { mutableStateOf<List<PointF>>(emptyList()) }
+    var hideMode by remember { mutableStateOf(ObscureMode.PIXELATE) }
+    var boxStart by remember { mutableStateOf<Offset?>(null) }
+    var boxEnd by remember { mutableStateOf<Offset?>(null) }
 
     val changed = state != EditState()
 
@@ -117,7 +122,7 @@ fun PhotoEditor(vault: VaultStore, item: VaultItem, onClose: () -> Unit, onSaved
 
     fun geometry(newState: EditState) {
         // Pen strokes are positioned on the final image, so they are cleared when the framing changes.
-        state = newState.copy(strokes = emptyList())
+        state = newState.copy(strokes = emptyList(), regions = emptyList())
     }
 
     fun save(replace: Boolean) {
@@ -173,6 +178,30 @@ fun PhotoEditor(vault: VaultStore, item: VaultItem, onClose: () -> Unit, onSaved
                 Canvas(
                     Modifier
                         .fillMaxSize()
+                        .pointerInput(tool, hideMode, fw, fh) {
+                            if (tool == Tool.HIDE && fw > 0f) {
+                                detectDragGestures(
+                                    onDragStart = { o -> boxStart = o; boxEnd = o },
+                                    onDrag = { change, _ -> boxEnd = change.position },
+                                    onDragEnd = {
+                                        val a = boxStart
+                                        val b = boxEnd
+                                        if (a != null && b != null) {
+                                            val l = ((minOf(a.x, b.x) - left) / fw).coerceIn(0f, 1f)
+                                            val r = ((maxOf(a.x, b.x) - left) / fw).coerceIn(0f, 1f)
+                                            val t = ((minOf(a.y, b.y) - top) / fh).coerceIn(0f, 1f)
+                                            val bt = ((maxOf(a.y, b.y) - top) / fh).coerceIn(0f, 1f)
+                                            if (r - l > 0.015f && bt - t > 0.015f) {
+                                                state = state.copy(regions = state.regions + EditRegion(l, t, r, bt, hideMode))
+                                            }
+                                        }
+                                        boxStart = null
+                                        boxEnd = null
+                                    },
+                                    onDragCancel = { boxStart = null; boxEnd = null }
+                                )
+                            }
+                        }
                         .pointerInput(tool, penColor, penWidth, fw, fh) {
                             if (tool == Tool.DRAW && fw > 0f) {
                                 detectDragGestures(
@@ -207,6 +236,16 @@ fun PhotoEditor(vault: VaultStore, item: VaultItem, onClose: () -> Unit, onSaved
                     }
                     state.strokes.forEach { draw(Color(it.color), it.width, it.points) }
                     if (current.isNotEmpty()) draw(penColor, penWidth, current)
+                    val a = boxStart
+                    val b = boxEnd
+                    if (a != null && b != null) {
+                        drawRect(
+                            Color.White,
+                            topLeft = Offset(minOf(a.x, b.x), minOf(a.y, b.y)),
+                            size = androidx.compose.ui.geometry.Size(kotlin.math.abs(a.x - b.x), kotlin.math.abs(a.y - b.y)),
+                            style = Stroke(2f)
+                        )
+                    }
                 }
             }
         }
@@ -249,6 +288,16 @@ fun PhotoEditor(vault: VaultStore, item: VaultItem, onClose: () -> Unit, onSaved
                     PhotoFilter.values().forEach { f -> Chip(f.label, state.filter == f) { state = state.copy(filter = f) } }
                 }
 
+                Tool.HIDE -> Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ObscureMode.values().forEach { m -> Chip(m.label, hideMode == m) { hideMode = m } }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { if (state.regions.isNotEmpty()) state = state.copy(regions = state.regions.dropLast(1)) }) { Text("Undo") }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Drag a box over what you want to hide.", color = NoxColors.Slate, fontSize = 12.sp)
+                }
+
                 Tool.DRAW -> Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PenColors.forEach { c ->
@@ -281,11 +330,11 @@ fun PhotoEditor(vault: VaultStore, item: VaultItem, onClose: () -> Unit, onSaved
                 Text(
                     t.label,
                     color = if (tool == t) MaterialTheme.colorScheme.primary else NoxColors.Slate,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { tool = t }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 7.dp, vertical = 10.dp)
                 )
             }
         }

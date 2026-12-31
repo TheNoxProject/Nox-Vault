@@ -65,6 +65,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The "I'm just opening a picker/settings" allowance only covers that one trip away.
+        Session.clearExternalMark()
+        VaultStore.get(this).releaseHold()
         applyWindowSecurity()
         updateTaskLabel()
         // A leftover cover (e.g. decoy) must never sit on top of Nox Vault itself.

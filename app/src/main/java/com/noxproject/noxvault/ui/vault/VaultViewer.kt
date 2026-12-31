@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -183,12 +184,14 @@ private fun PhotoPage(vault: VaultStore, item: VaultItem, active: Boolean, onTog
                     do {
                         val event = awaitPointerEvent()
                         val down = event.changes.count { it.pressed }
-                        if (down >= 2 || scale > 1f) {
+                        if (down >= 1 && (down >= 2 || scale > 1f)) {
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid()
                             val newScale = (scale * zoom).coerceIn(1f, 6f)
-                            if (newScale <= 1f) {
+                            if (!centroid.isSpecified || zoom.isNaN() || newScale.isNaN()) {
+                                // nothing usable in this event
+                            } else if (newScale <= 1f) {
                                 scale = 1f
                                 offset = Offset.Zero
                             } else {
