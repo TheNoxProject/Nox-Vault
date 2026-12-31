@@ -62,8 +62,7 @@ fun HomeScreen(
     activity: FragmentActivity,
     prefs: SecurePrefs,
     onOpenSettings: () -> Unit,
-    onOpenIntruderLog: () -> Unit,
-    onOpenVault: () -> Unit
+    onOpenIntruderLog: () -> Unit
 ) {
     val ctx: Context = activity
     val locked = remember { mutableStateMapOf<String, Boolean>().apply { prefs.lockedPackages().forEach { put(it, true) } } }
@@ -96,7 +95,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Nox Vault", color = NoxColors.Text, fontSize = 26.sp, modifier = Modifier.weight(1f))
+                Text("App Lock", color = NoxColors.Text, fontSize = 26.sp, modifier = Modifier.weight(1f))
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = NoxColors.Text)
                 }
@@ -111,17 +110,6 @@ fun HomeScreen(
                     Text("$unseen new security event${if (unseen == 1) "" else "s"}", color = NoxColors.Warn, fontSize = 15.sp)
                     Text("Tap to see failed unlock attempts.", color = NoxColors.Slate, fontSize = 12.sp)
                 }
-            }
-        }
-
-        item {
-            Spacer(Modifier.height(10.dp))
-            NoxCard(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpenVault)) {
-                Text("Photo Vault", color = NoxColors.Text, fontSize = 17.sp)
-                Text(
-                    "Encrypted photos and videos. Opens only with your PIN or fingerprint.",
-                    color = NoxColors.Slate, fontSize = 12.sp, lineHeight = 16.sp
-                )
             }
         }
 
@@ -195,15 +183,22 @@ private fun HealthCard(activity: FragmentActivity, prefs: SecurePrefs, lockedCou
 
     val critical = issues.filter { it.critical }
     NoxCard {
-        if (critical.isEmpty()) {
-            Text("Protection active", color = NoxColors.Sage, fontSize = 17.sp)
-            Text(
-                if (lockedCount == 0) "No apps are locked yet. Switch some on below."
-                else "$lockedCount app${if (lockedCount == 1) "" else "s"} locked.",
-                color = NoxColors.Slate, fontSize = 13.sp
-            )
-        } else {
-            Text("Protection needs attention", color = NoxColors.Warn, fontSize = 17.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LockEmblem(size = 84.dp, accent = if (critical.isEmpty()) NoxColors.Sage else NoxColors.Warn)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                if (critical.isEmpty()) {
+                    Text("Protection active", color = NoxColors.Sage, fontSize = 20.sp)
+                    Text(
+                        if (lockedCount == 0) "No apps are locked yet. Switch some on below."
+                        else "$lockedCount app${if (lockedCount == 1) "" else "s"} locked.",
+                        color = NoxColors.Slate, fontSize = 13.sp
+                    )
+                } else {
+                    Text("Needs attention", color = NoxColors.Warn, fontSize = 20.sp)
+                    Text("Fix the items below to keep apps protected.", color = NoxColors.Slate, fontSize = 13.sp)
+                }
+            }
         }
         issues.forEach { issue -> IssueRow(issue) { fix(activity, prefs, issue) } }
         if (!running && prefs.protectionEnabled && critical.isEmpty()) {

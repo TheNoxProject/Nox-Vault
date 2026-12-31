@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,7 @@ import com.noxproject.noxvault.data.SecurePrefs
 import com.noxproject.noxvault.service.AppLockService
 import com.noxproject.noxvault.ui.theme.NoxColors
 import com.noxproject.noxvault.util.Permissions
+import kotlinx.coroutines.launch
 
 private const val STEP_PIN = 0
 private const val STEP_KEY = 1
@@ -52,6 +54,12 @@ fun OnboardingScreen(activity: FragmentActivity, prefs: SecurePrefs, onFinished:
     var step by remember { mutableIntStateOf(if (prefs.hasPin) maxOf(prefs.onboardingStep, STEP_KEY) else STEP_PIN) }
     var recoveryKey by rememberSaveable { mutableStateOf<String?>(null) }
     var keySaved by remember { mutableStateOf(false) }
+
+    var introDone by rememberSaveable { mutableStateOf(prefs.hasPin) }
+    if (!introDone) {
+        IntroPager(onDone = { introDone = true })
+        return
+    }
 
     fun goTo(s: Int) {
         step = s
@@ -73,13 +81,22 @@ fun OnboardingScreen(activity: FragmentActivity, prefs: SecurePrefs, onFinished:
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Nox Vault", color = NoxColors.Text, fontSize = 28.sp)
-        Text("Offline app lock. Nothing ever leaves your phone.", color = NoxColors.Slate, fontSize = 14.sp)
-        Text(
-            "Last-resort escape: booting Android into Safe Mode turns off third-party services and Device Admin.",
-            color = NoxColors.Slate, fontSize = 12.sp, lineHeight = 16.sp
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Set up Nox Vault", color = NoxColors.Text, fontSize = 26.sp)
+                Text(
+                    listOf("Create your PIN", "Save your recovery key", "Security question", "Permissions")[step.coerceIn(0, 3)],
+                    color = NoxColors.Slate, fontSize = 14.sp
+                )
+            }
+            Text("${step + 1}/4", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp)
+        }
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { (step + 1) / 4f },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp)),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+            trackColor = NoxColors.Line
         )
-        Text("Step ${step + 1} of 4", color = NoxColors.Slate, fontSize = 12.sp)
 
         when (step) {
             STEP_PIN -> NoxCard {
@@ -91,6 +108,11 @@ fun OnboardingScreen(activity: FragmentActivity, prefs: SecurePrefs, onFinished:
                     prefs.setPin(pin)
                     goTo(STEP_KEY)
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Last-resort escape: booting Android into Safe Mode turns off third-party services and Device Admin.",
+                    color = NoxColors.Slate, fontSize = 11.sp, lineHeight = 15.sp
+                )
             }
 
             STEP_KEY -> NoxCard {
@@ -184,4 +206,50 @@ fun copySensitive(ctx: Context, text: String) {
         }
     }
     cm.setPrimaryClip(clip)
+}
+
+
+private class IntroPage(val title: String, val body: String, val emblem: @Composable () -> Unit)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun IntroPager(onDone: () -> Unit) {
+    val pages = listOf(
+        IntroPage("Lock any app", "Pick the apps you want to protect. They open only with your PIN or fingerprint.") { LockEmblem() },
+        IntroPage("A private vault for photos and videos", "Encrypted on this phone, editable inside, with a recycle bin. Opens only with your PIN or fingerprint.") { VaultEmblem() },
+        IntroPage("100% offline", "No internet permission, no accounts, no tracking. Nothing ever leaves your phone.") { ShieldEmblem() }
+    )
+    val pager = androidx.compose.foundation.pager.rememberPagerState { pages.size }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val last = pager.currentPage == pages.lastIndex
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (!last) GhostButton("Skip") { onDone() } else Spacer(Modifier.height(48.dp))
+        }
+        androidx.compose.foundation.pager.HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { i ->
+            Column(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                pages[i].emblem()
+                Spacer(Modifier.height(36.dp))
+                Text(pages[i].title, color = NoxColors.Text, fontSize = 26.sp, textAlign = TextAlign.Center, lineHeight = 32.sp)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    pages[i].body, color = NoxColors.Slate, fontSize = 15.sp, textAlign = TextAlign.Center,
+                    lineHeight = 22.sp, modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+        }
+        StepDots(pages.size, pager.currentPage)
+        Spacer(Modifier.height(24.dp))
+        PrimaryButton(if (last) "Get started" else "Next") {
+            if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+        }
+    }
 }

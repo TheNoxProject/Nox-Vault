@@ -49,8 +49,8 @@ fun NoxCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(NoxColors.Card)
-            .border(1.dp, NoxColors.Line, RoundedCornerShape(16.dp))
+            .background(CardBrush)
+            .glassBorder(MaterialTheme.colorScheme.primary)
             .padding(16.dp),
         content = content
     )

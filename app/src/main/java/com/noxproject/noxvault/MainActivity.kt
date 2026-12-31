@@ -24,6 +24,7 @@ import com.noxproject.noxvault.data.vault.VaultStore
 import com.noxproject.noxvault.service.AppLockService
 import com.noxproject.noxvault.ui.AppRoot
 import com.noxproject.noxvault.ui.OnboardingScreen
+import com.noxproject.noxvault.ui.noxBackdrop
 import com.noxproject.noxvault.ui.PinLockScreen
 import com.noxproject.noxvault.ui.theme.NoxTheme
 import com.noxproject.noxvault.util.BiometricHelper
@@ -95,7 +96,10 @@ class MainActivity : FragmentActivity() {
         var onboarded by remember { mutableStateOf(prefs.onboardingDone) }
 
         NoxTheme(accentIndex = accent) {
-            Surface(modifier = Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Black) {
+            Surface(
+                modifier = Modifier.fillMaxSize().noxBackdrop(com.noxproject.noxvault.ui.theme.NoxAccents[accent.coerceIn(0, 3)]),
+                color = androidx.compose.ui.graphics.Color.Transparent
+            ) {
                 when {
                     !onboarded -> OnboardingScreen(
                         activity = this@MainActivity,

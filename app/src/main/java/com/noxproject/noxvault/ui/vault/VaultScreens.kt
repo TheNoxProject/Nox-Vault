@@ -117,7 +117,7 @@ import java.util.Locale
  * fingerprint every single time, open -> the vault. The vault locks the moment this screen goes away.
  */
 @Composable
-fun VaultRoot(activity: MainActivity, prefs: SecurePrefs, onExit: () -> Unit) {
+fun VaultRoot(activity: MainActivity, prefs: SecurePrefs, onExit: () -> Unit, onOpenSettings: () -> Unit = {}) {
     val vault = remember { VaultStore.get(activity) }
     val scope = rememberCoroutineScope()
     var setupDone by remember { mutableStateOf(vault.isSetUp()) }
@@ -179,7 +179,7 @@ fun VaultRoot(activity: MainActivity, prefs: SecurePrefs, onExit: () -> Unit) {
             onSkip = { linkSkipped = true }
         )
 
-        else -> VaultHome(activity, prefs, vault, onExit)
+        else -> VaultHome(activity, prefs, vault, onExit, onOpenSettings)
     }
 }
 
@@ -425,7 +425,7 @@ private fun LinkPinScreen(prefs: SecurePrefs, vault: VaultStore, onLinked: () ->
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultStore, onExit: () -> Unit) {
+private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultStore, onExit: () -> Unit, onOpenSettings: () -> Unit) {
     val ctx: Context = activity
     val scope = rememberCoroutineScope()
 
@@ -551,6 +551,12 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
         selected = emptySet()
     }
 
+    val immersiveNow = viewerId != null
+    DisposableEffect(immersiveNow) {
+        Session.immersive = immersiveNow
+        onDispose { Session.immersive = false }
+    }
+
     BackHandler(enabled = true) {
         when {
             reauth != null -> reauth = null
@@ -568,7 +574,8 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                 vault = vault,
                 onBack = { showSettings = false },
                 requestAuth = { reauth = it },
-                markExternal = ::markExternal
+                markExternal = ::markExternal,
+                onOpenAppSettings = onOpenSettings
             )
         } else {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -578,8 +585,7 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (selected.isEmpty()) {
-                        IconButton(onClick = onExit) { Icon(Icons.Filled.ArrowBack, "Back", tint = NoxColors.Text) }
-                        Text("Photo Vault", color = NoxColors.Text, fontSize = 22.sp, modifier = Modifier.weight(1f))
+                        Text("Vault", color = NoxColors.Text, fontSize = 26.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
                         IconButton(onClick = { markExternal(); picker.launch(Unit) }, enabled = !importing) {
                             Icon(Icons.Filled.Add, "Add photos or videos", tint = NoxColors.Text)
                         }
@@ -807,7 +813,8 @@ private fun VaultSettings(
     vault: VaultStore,
     onBack: () -> Unit,
     requestAuth: (() -> Unit) -> Unit,
-    markExternal: () -> Unit
+    markExternal: () -> Unit,
+    onOpenAppSettings: () -> Unit
 ) {
     val ctx: Context = activity
     val scope = rememberCoroutineScope()
@@ -912,6 +919,7 @@ private fun VaultSettings(
         SectionLabel("Session")
         NoxCard {
             ActionRow("Lock vault now") { vault.lock() }
+            ActionRow("Nox Vault app settings", "PIN, recovery, disguise, appearance.") { onOpenAppSettings() }
         }
 
         Spacer(Modifier.height(16.dp))
