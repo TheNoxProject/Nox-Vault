@@ -197,6 +197,11 @@ class SecurePrefs private constructor(private val app: Context) {
         get() = sp.getBoolean("vault_pin_stale", false)
         set(v) = sp.edit().putBoolean("vault_pin_stale", v).apply()
 
+    /** How long recycle-bin items are kept: 1, 2, 5 or 7 days. */
+    var binDays: Int
+        get() = sp.getInt("bin_days", 7).let { if (it in listOf(1, 2, 5, 7)) it else 7 }
+        set(v) = sp.edit().putInt("bin_days", v).apply()
+
     var accent: Int
         get() = sp.getInt("accent", 0).coerceIn(0, 3)
         set(v) = sp.edit().putInt("accent", v).apply()

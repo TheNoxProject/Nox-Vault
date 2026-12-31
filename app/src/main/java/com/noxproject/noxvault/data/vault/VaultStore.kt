@@ -40,16 +40,21 @@ data class VaultItem(
     val size: Long,
     val added: Long,
     val video: Boolean,
-    val durationMs: Long
+    val durationMs: Long,
+    /** 0 = in the vault; otherwise the time it was moved to the recycle bin. */
+    val deleted: Long = 0L
 ) {
+    val isImage: Boolean get() = mime.startsWith("image/")
+    val isDoc: Boolean get() = !video && !isImage
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("mime", mime).put("size", size)
-        .put("added", added).put("video", video).put("dur", durationMs)
+        .put("added", added).put("video", video).put("dur", durationMs).put("del", deleted)
 
     companion object {
         fun fromJson(o: JSONObject) = VaultItem(
             o.getString("id"), o.optString("name", "item"), o.optString("mime", "application/octet-stream"),
-            o.optLong("size"), o.optLong("added"), o.optBoolean("video"), o.optLong("dur")
+            o.optLong("size"), o.optLong("added"), o.optBoolean("video"), o.optLong("dur"), o.optLong("del")
         )
     }
 }
@@ -404,6 +409,31 @@ class VaultStore private constructor(private val app: Context) {
             exifDegrees(ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL))
         } catch (e: Exception) { 0f }
         return if (deg != 0f) Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true) else bmp
+    }
+
+    @Synchronized
+    fun trash(ids: Set<String>) {
+        val now = System.currentTimeMillis()
+        items = items.map { if (it.id in ids) it.copy(deleted = now) else it }
+        saveIndex()
+    }
+
+    @Synchronized
+    fun restore(ids: Set<String>) {
+        items = items.map { if (it.id in ids) it.copy(deleted = 0L) else it }
+        saveIndex()
+    }
+
+    /** Permanently erases bin items older than [days]. */
+    fun purgeExpired(days: Int) {
+        val cutoff = System.currentTimeMillis() - days * 86_400_000L
+        val ids = items.filter { it.deleted in 1 until cutoff }.map { it.id }.toSet()
+        if (ids.isNotEmpty()) delete(ids)
+    }
+
+    fun emptyBin() {
+        val ids = items.filter { it.deleted > 0 }.map { it.id }.toSet()
+        if (ids.isNotEmpty()) delete(ids)
     }
 
     @Synchronized

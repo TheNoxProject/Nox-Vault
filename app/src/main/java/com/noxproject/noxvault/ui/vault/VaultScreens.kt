@@ -18,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -167,6 +168,7 @@ fun VaultRoot(activity: MainActivity, prefs: SecurePrefs, onExit: () -> Unit, on
                     linkSkipped = false
                     vault.open(key)
                     key.fill(0)
+                    withContext(Dispatchers.IO) { try { vault.purgeExpired(prefs.binDays) } catch (_: Exception) { } }
                 }
             },
             onCancel = onExit
@@ -217,12 +219,12 @@ private fun toast(ctx: Context, text: String) {
     Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
 }
 
-private class OpenMedia : ActivityResultContract<Unit, List<Uri>>() {
-    override fun createIntent(context: Context, input: Unit): Intent =
+private class OpenMedia : ActivityResultContract<Array<String>, List<Uri>>() {
+    override fun createIntent(context: Context, input: Array<String>): Intent =
         Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            putExtra(Intent.EXTRA_MIME_TYPES, input)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -240,6 +242,26 @@ private class OpenMedia : ActivityResultContract<Unit, List<Uri>>() {
         return out.distinct()
     }
 }
+
+private enum class Cat(val label: String) { ALL("All"), PHOTOS("Photos"), VIDEOS("Videos"), DOCS("Docs"), BIN("Bin") }
+
+@Composable
+private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Text(
+        label,
+        color = if (selected) Color.Black else NoxColors.Text,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (selected) accent else NoxColors.Elevated)
+            .combinedClickableNoRipple(onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    )
+}
+
+private fun Modifier.combinedClickableNoRipple(onClick: () -> Unit): Modifier =
+    this.pointerInput(onClick) { detectTapGestures { onClick() } }
 
 private fun fmtDuration(ms: Long): String {
     val s = ms / 1000
@@ -441,9 +463,24 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
 
     var confirmDelete by remember { mutableStateOf<List<VaultItem>?>(null) }
     var blockedAction by remember { mutableStateOf<String?>(null) }
+    var confirmEmptyBin by remember { mutableStateOf(false) }
     var pendingSave by remember { mutableStateOf<List<VaultItem>>(emptyList()) }
 
-    val ordered = vault.items.sortedByDescending { it.added }
+    var cat by remember { mutableStateOf(Cat.ALL) }
+    var addMenu by remember { mutableStateOf(false) }
+    val binDays = prefs.binDays
+    val binItems = vault.items.filter { it.deleted > 0 }
+    val ordered = when (cat) {
+        Cat.BIN -> binItems.sortedByDescending { it.deleted }
+        else -> vault.items.filter { it.deleted == 0L }.filter {
+            when (cat) {
+                Cat.PHOTOS -> it.isImage
+                Cat.VIDEOS -> it.video
+                Cat.DOCS -> it.isDoc
+                else -> true
+            }
+        }.sortedByDescending { it.added }
+    }
 
     fun markExternal() {
         Session.markExternalLaunch()
@@ -485,6 +522,28 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
     }
 
     val picker = rememberLauncherForActivityResult(OpenMedia()) { uris -> runImport(uris) }
+    val mediaTypes = arrayOf("image/*", "video/*")
+    val docTypes = arrayOf("*/*")
+
+    fun openDocument(item: VaultItem) {
+        vault.beginOp()
+        scope.launch {
+            try {
+                val f = withContext(Dispatchers.IO) { vault.exportToCache(listOf(item)).first() }
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.vaultshare", f)
+                val view = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, item.mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                markExternal()
+                ctx.startActivity(Intent.createChooser(view, null))
+            } catch (e: Exception) {
+                toast(ctx, "No app on this phone can open this file.")
+            } finally {
+                vault.endOp()
+            }
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         val list = pendingSave
@@ -575,7 +634,8 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                 onBack = { showSettings = false },
                 requestAuth = { reauth = it },
                 markExternal = ::markExternal,
-                onOpenAppSettings = onOpenSettings
+                onOpenAppSettings = onOpenSettings,
+                prefs = prefs
             )
         } else {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -586,8 +646,20 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                 ) {
                     if (selected.isEmpty()) {
                         Text("Vault", color = NoxColors.Text, fontSize = 26.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                        IconButton(onClick = { markExternal(); picker.launch(Unit) }, enabled = !importing) {
-                            Icon(Icons.Filled.Add, "Add photos or videos", tint = NoxColors.Text)
+                        Box {
+                            IconButton(onClick = { addMenu = true }, enabled = !importing && cat != Cat.BIN) {
+                                Icon(Icons.Filled.Add, "Add", tint = NoxColors.Text)
+                            }
+                            androidx.compose.material3.DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Photos and videos") },
+                                    onClick = { addMenu = false; markExternal(); picker.launch(mediaTypes) }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Documents") },
+                                    onClick = { addMenu = false; markExternal(); picker.launch(docTypes) }
+                                )
+                            }
                         }
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Filled.Settings, "Vault settings", tint = NoxColors.Text)
@@ -595,17 +667,50 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                     } else {
                         IconButton(onClick = { exitSelection() }) { Icon(Icons.Filled.Close, "Cancel selection", tint = NoxColors.Text) }
                         Text("${selected.size} selected", color = NoxColors.Text, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                        IconButton(onClick = {
-                            val list = ordered.filter { it.id in selected }
-                            gated("share") { share(list) }
-                        }) { Icon(Icons.Filled.Share, "Share", tint = NoxColors.Text) }
-                        TextButton(onClick = {
-                            val list = ordered.filter { it.id in selected }
-                            gated("save") { saveToFolder(list) }
-                        }) { Text("Save") }
+                        if (cat == Cat.BIN) {
+                            TextButton(onClick = {
+                                val ids = selected
+                                selected = emptySet()
+                                scope.launch(Dispatchers.IO) { vault.restore(ids) }
+                            }) { Text("Restore") }
+                        } else {
+                            IconButton(onClick = {
+                                val list = ordered.filter { it.id in selected }
+                                gated("share") { share(list) }
+                            }) { Icon(Icons.Filled.Share, "Share", tint = NoxColors.Text) }
+                            TextButton(onClick = {
+                                val list = ordered.filter { it.id in selected }
+                                gated("save") { saveToFolder(list) }
+                            }) { Text("Save") }
+                        }
                         IconButton(onClick = { confirmDelete = ordered.filter { it.id in selected } }) {
                             Icon(Icons.Filled.Delete, "Delete", tint = NoxColors.Danger)
                         }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Cat.values().forEach { c ->
+                        val n = if (c == Cat.BIN) binItems.size else 0
+                        Chip(if (c == Cat.BIN && n > 0) "Bin ($n)" else c.label, cat == c) {
+                            cat = c
+                            selected = emptySet()
+                        }
+                    }
+                }
+                if (cat == Cat.BIN) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Deleted items are kept for $binDays day${if (binDays == 1) "" else "s"}, then erased for good.",
+                            color = NoxColors.Slate, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f)
+                        )
+                        if (binItems.isNotEmpty()) TextButton(onClick = { confirmEmptyBin = true }) { Text("Empty") }
                     }
                 }
 
@@ -628,10 +733,11 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                 if (ordered.isEmpty() && !importing) {
                     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Your vault is empty", color = NoxColors.Text, fontSize = 18.sp)
+                            Text(if (cat == Cat.BIN) "The bin is empty" else "Nothing here yet", color = NoxColors.Text, fontSize = 18.sp)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Tap + to add photos and videos. They are encrypted here, and you can then remove the originals from your gallery.",
+                                if (cat == Cat.BIN) "Deleted items wait here before they are erased."
+                                else "Tap + to add photos, videos or documents. They are encrypted here, and you can then remove the originals.",
                                 color = NoxColors.Slate, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp
                             )
                         }
@@ -650,10 +756,13 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                                 vault = vault,
                                 item = item,
                                 selected = isSel,
+                                binDays = binDays,
                                 modifier = Modifier.combinedClickable(
                                     onClick = {
-                                        if (selected.isNotEmpty()) {
+                                        if (selected.isNotEmpty() || cat == Cat.BIN) {
                                             selected = if (isSel) selected - item.id else selected + item.id
+                                        } else if (item.isDoc) {
+                                            gated("open") { openDocument(item) }
                                         } else viewerId = item.id
                                     },
                                     onLongClick = { selected = selected + item.id }
@@ -670,7 +779,7 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
         if (vid != null && !showSettings) {
             VaultViewer(
                 vault = vault,
-                items = ordered,
+                items = ordered.filter { !it.isDoc },
                 startId = vid,
                 onClose = { viewerId = null },
                 onDelete = { confirmDelete = listOf(it) }
@@ -738,22 +847,41 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
     }
 
     confirmDelete?.let { list ->
+        val permanent = list.all { it.deleted > 0 }
         VDialog(
-            title = "Delete ${list.size} item${if (list.size == 1) "" else "s"}?",
+            title = (if (permanent) "Erase " else "Delete ") + "${list.size} item${if (list.size == 1) "" else "s"}?",
             onDismiss = { confirmDelete = null },
-            confirmText = "Delete",
+            confirmText = if (permanent) "Erase forever" else "Move to bin",
             onConfirm = {
                 val ids = list.map { it.id }.toSet()
                 confirmDelete = null
                 selected = selected - ids
-                scope.launch(Dispatchers.IO) { vault.delete(ids) }
+                scope.launch(Dispatchers.IO) { if (permanent) vault.delete(ids) else vault.trash(ids) }
             }
-        ) { Body("This permanently removes them from the vault. It cannot be undone.") }
+        ) {
+            Body(
+                if (permanent) "This permanently removes them from the vault. It cannot be undone."
+                else "They stay in the bin for $binDays day${if (binDays == 1) "" else "s"} and can be restored until then."
+            )
+        }
+    }
+
+    if (confirmEmptyBin) {
+        VDialog(
+            title = "Empty the bin?",
+            onDismiss = { confirmEmptyBin = false },
+            confirmText = "Erase everything",
+            onConfirm = {
+                confirmEmptyBin = false
+                selected = emptySet()
+                scope.launch(Dispatchers.IO) { vault.emptyBin() }
+            }
+        ) { Body("All ${binItems.size} items are erased permanently. This cannot be undone.") }
     }
 
     blockedAction?.let { what ->
         VDialog(
-            title = if (what == "share") "Sharing is blocked" else "Saving is blocked",
+            title = when (what) { "share" -> "Sharing is blocked"; "open" -> "Opening is blocked"; else -> "Saving is blocked" },
             onDismiss = { blockedAction = null },
             confirmText = "Turn block off",
             onConfirm = {
@@ -771,7 +899,7 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Tile(vault: VaultStore, item: VaultItem, selected: Boolean, modifier: Modifier) {
+private fun Tile(vault: VaultStore, item: VaultItem, selected: Boolean, binDays: Int, modifier: Modifier) {
     val bmp by produceState<ImageBitmap?>(null, item.id) {
         value = withContext(Dispatchers.IO) {
             try { vault.thumbnail(item)?.asImageBitmap() } catch (e: Throwable) { null }
@@ -784,6 +912,30 @@ private fun Tile(vault: VaultStore, item: VaultItem, selected: Boolean, modifier
             .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier)
     ) {
         bmp?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        if (item.isDoc) {
+            val ext = item.name.substringAfterLast('.', "FILE").take(4).uppercase()
+            Column(
+                Modifier.fillMaxSize().padding(8.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(ext, color = MaterialTheme.colorScheme.primary, fontSize = 18.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(item.name, color = NoxColors.Slate, fontSize = 10.sp, maxLines = 2, textAlign = TextAlign.Center, lineHeight = 12.sp)
+            }
+        }
+        if (item.deleted > 0) {
+            val left = ((item.deleted + binDays * 86_400_000L - System.currentTimeMillis()) / 3_600_000L).coerceAtLeast(0)
+            Text(
+                if (left >= 24) "${(left + 23) / 24}d left" else "${left}h left",
+                color = Color.White, fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+        }
         if (item.video) {
             Text(
                 "▶ " + (if (item.durationMs > 0) fmtDuration(item.durationMs) else "video"),
@@ -814,9 +966,11 @@ private fun VaultSettings(
     onBack: () -> Unit,
     requestAuth: (() -> Unit) -> Unit,
     markExternal: () -> Unit,
-    onOpenAppSettings: () -> Unit
+    onOpenAppSettings: () -> Unit,
+    prefs: SecurePrefs
 ) {
     val ctx: Context = activity
+    var binDays by remember { mutableStateOf(prefs.binDays) }
     val scope = rememberCoroutineScope()
     var fpLinked by remember { mutableStateOf(vault.fingerprintLinked()) }
     val canFp = remember { BiometricHelper.canUseStrongFingerprint(activity) }
@@ -901,6 +1055,21 @@ private fun VaultSettings(
                     "Fingerprint unlock for the vault needs a strong fingerprint sensor. On this phone the vault opens with your PIN only.",
                     color = NoxColors.Slate, fontSize = 13.sp, lineHeight = 18.sp
                 )
+            }
+        }
+
+        SectionLabel("Recycle bin")
+        NoxCard {
+            Text("Keep deleted items for", color = NoxColors.Text, fontSize = 15.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 2, 5, 7).forEach { d ->
+                    Chip("$d day${if (d == 1) "" else "s"}", binDays == d) {
+                        binDays = d
+                        prefs.binDays = d
+                        scope.launch(Dispatchers.IO) { try { vault.purgeExpired(d) } catch (_: Exception) { } }
+                    }
+                }
             }
         }
 
