@@ -1,6 +1,10 @@
 package com.noxproject.noxvault
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -44,7 +48,22 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         prefs = SecurePrefs.get(this)
 
+        // Screen off always locks everything, even in the middle of a picker/settings trip.
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+
         setContent { NoxApp() }
+    }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            Session.unlocked = false
+            VaultStore.get(this@MainActivity).lock()
+        }
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) { }
+        super.onDestroy()
     }
 
     /** FLAG_SECURE stays on everywhere, except while the vault is open and the user switched the screenshot block off. */
@@ -65,9 +84,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // The "I'm just opening a picker/settings" allowance only covers that one trip away.
+        // The "I'm just opening a picker/settings" allowance only covers one short trip away.
+        val vault = VaultStore.get(this)
+        if (Session.externalExpired() || vault.holdExpired()) {
+            Session.unlocked = false
+            vault.lock()
+        }
         Session.clearExternalMark()
-        VaultStore.get(this).releaseHold()
+        vault.releaseHold()
         applyWindowSecurity()
         updateTaskLabel()
         // A leftover cover (e.g. decoy) must never sit on top of Nox Vault itself.
@@ -84,12 +108,10 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (isFinishing) BiometricHelper.reset()
-        if (!isChangingConfigurations && !BiometricHelper.busy) {
+        if (!isChangingConfigurations) {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             VaultStore.get(this).onAppStopped(pm.isInteractive)
-        }
-        if (!isChangingConfigurations && !BiometricHelper.busy && !Session.shouldKeepUnlockedOnStop()) {
-            Session.unlocked = false
+            if (!Session.shouldKeepUnlockedOnStop()) Session.unlocked = false
         }
     }
 

@@ -36,6 +36,10 @@ jobs:
           KS_PASS_SECRET: ${{ secrets.KS_PASS }}
         run: |
           KS="$RUNNER_TEMP/nox-release.jks"
+          if { [ -n "$KEYSTORE_B64" ] && [ -z "$KS_PASS_SECRET" ]; } || { [ -z "$KEYSTORE_B64" ] && [ -n "$KS_PASS_SECRET" ]; }; then
+            echo "Only one of KEYSTORE_B64 / KS_PASS is set. Add both, or delete both to generate a new key."
+            exit 1
+          fi
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS_SECRET" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$KS"
             PASS="$KS_PASS_SECRET"

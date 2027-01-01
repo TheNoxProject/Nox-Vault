@@ -735,10 +735,15 @@ private fun VaultHome(activity: MainActivity, prefs: SecurePrefs, vault: VaultSt
                 if (ordered.isEmpty() && !importing) {
                     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (cat == Cat.BIN) "The bin is empty" else "Nothing here yet", color = NoxColors.Text, fontSize = 18.sp)
+                            Text(
+                                if (vault.indexBroken) "Can't read the vault index"
+                                else if (cat == Cat.BIN) "The bin is empty" else "Nothing here yet",
+                                color = NoxColors.Text, fontSize = 18.sp
+                            )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                if (cat == Cat.BIN) "Deleted items wait here before they are erased."
+                                if (vault.indexBroken) "Nothing was changed and the vault is read-only. Restore a backup into a new vault if this keeps happening."
+                                else if (cat == Cat.BIN) "Deleted items wait here before they are erased."
                                 else "Tap + to add photos, videos or documents. They are encrypted here, and you can then remove the originals.",
                                 color = NoxColors.Slate, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp
                             )

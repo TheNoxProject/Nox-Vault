@@ -71,7 +71,8 @@ class VaultStore private constructor(private val app: Context) {
     companion object {
         private const val PIN_ITER = 150_000
         private const val BACKUP_ITER = 300_000
-        private val BACKUP_MAGIC = byteArrayOf('N'.code.toByte(), 'X'.code.toByte(), 'B'.code.toByte(), 1)
+        private val BACKUP_MAGIC = byteArrayOf('N'.code.toByte(), 'X'.code.toByte(), 'B'.code.toByte(), 2)
+        private val UUID_RE = Regex("^[0-9a-fA-F-]{36}$")
 
         @Volatile private var instance: VaultStore? = null
 
@@ -102,8 +103,6 @@ class VaultStore private constructor(private val app: Context) {
     var shareBlock by mutableStateOf(true)
 
     private var heldUntil = 0L
-    private var busy = 0
-    private var lockRequested = false
 
     private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
@@ -117,7 +116,16 @@ class VaultStore private constructor(private val app: Context) {
 
     fun isSetUp(): Boolean = keysFile.exists()
 
-    private fun requireKey(): ByteArray = vmk ?: throw IOException("Vault is locked")
+    /** Every operation works on its own copy, so locking (which zeroes the master copy) can never corrupt a write in flight. */
+    private fun requireKey(): ByteArray = vmk?.copyOf() ?: throw IOException("Vault is locked")
+
+    /** True when the encrypted index could not be read: the vault is then read-only so nothing is overwritten. */
+    var indexBroken by mutableStateOf(false)
+        private set
+
+    private fun requireWritable() {
+        if (indexBroken) throw IOException("Vault index unreadable")
+    }
 
     fun holdForExternal() {
         heldUntil = SystemClock.elapsedRealtime() + 120_000
@@ -127,24 +135,21 @@ class VaultStore private constructor(private val app: Context) {
         heldUntil = 0
     }
 
+    /** Returns true if a trip to a picker/share sheet outlasted its allowance (the vault is then locked by the caller). */
+    fun holdExpired(): Boolean = heldUntil != 0L && SystemClock.elapsedRealtime() > heldUntil
+
     /** Called when the app leaves the screen. Pickers launched from the vault keep it open for a short while. */
     fun onAppStopped(screenInteractive: Boolean) {
         if (!screenInteractive || SystemClock.elapsedRealtime() >= heldUntil) lock()
     }
 
-    fun beginOp() { busy++ }
+    // Locking is never deferred: an interrupted operation must not be able to keep the vault open.
+    fun beginOp() { }
 
-    fun endOp() {
-        busy--
-        if (busy <= 0 && lockRequested) lock()
-    }
+    fun endOp() { }
 
     fun lock() {
-        if (busy > 0) {
-            lockRequested = true
-            return
-        }
-        lockRequested = false
+        heldUntil = 0
         vmk?.fill(0)
         vmk = null
         isOpen = false
@@ -153,6 +158,7 @@ class VaultStore private constructor(private val app: Context) {
         shareDir.deleteRecursively()
         screenshotBlock = true
         shareBlock = true
+        indexBroken = false
     }
 
     // ------------------------------------------------------------------ keys
@@ -199,7 +205,8 @@ class VaultStore private constructor(private val app: Context) {
     @Synchronized
     fun open(key: ByteArray) {
         vmk = key.copyOf()
-        items = try { loadIndex() } catch (e: Exception) { emptyList() }
+        indexBroken = false
+        items = try { loadIndex() } catch (e: Exception) { indexBroken = true; emptyList() }
         isOpen = true
     }
 
@@ -268,6 +275,7 @@ class VaultStore private constructor(private val app: Context) {
     }
 
     private fun saveIndex() {
+        requireWritable()
         val arr = JSONArray()
         items.forEach { arr.put(it.toJson()) }
         writeAtomic(indexFile, VaultCrypto.sealBlob(requireKey(), arr.toString().toByteArray()))
@@ -286,6 +294,7 @@ class VaultStore private constructor(private val app: Context) {
 
     /** Encrypts one file, verifies the encrypted copy by hashing it back, and adds it. Throws on any problem. */
     fun importOne(src: Uri): VaultItem {
+        requireWritable()
         val key = requireKey()
         val cr = app.contentResolver
         val id = UUID.randomUUID().toString()
@@ -413,6 +422,7 @@ class VaultStore private constructor(private val app: Context) {
 
     /** Saves an edited photo. With [replace] the original item is swapped out (keeping its place), otherwise it is added as a copy. */
     fun saveEdited(bmp: Bitmap, original: VaultItem, replace: Boolean): VaultItem {
+        requireWritable()
         val key = requireKey()
         val id = UUID.randomUUID().toString()
         itemsDir.mkdirs()
@@ -525,7 +535,9 @@ class VaultStore private constructor(private val app: Context) {
         val snapshot = items
         dos.writeInt(snapshot.size)
         for (item in snapshot) {
-            dos.writeUTF(item.toJson().toString())
+            val meta = VaultCrypto.sealBlob(key, item.toJson().toString().toByteArray())
+            dos.writeInt(meta.size)
+            dos.write(meta)
             val t = thumbOf(item.id)
             if (t.exists()) {
                 dos.writeLong(t.length())
@@ -556,29 +568,40 @@ class VaultStore private constructor(private val app: Context) {
 
     /** Restores items from a backup into this vault (re-encrypted with this vault's key). Returns how many were added. */
     fun restoreBackup(input: InputStream, password: String): Int {
+        requireWritable()
         val key = requireKey()
         val dis = DataInputStream(BufferedInputStream(input, 64 * 1024))
         val magic = ByteArray(4)
         dis.readFully(magic)
         if (!magic.contentEquals(BACKUP_MAGIC)) throw IOException("This is not a Nox Vault backup")
         val iter = dis.readInt()
+        if (iter !in 10_000..2_000_000) throw IOException("This is not a valid Nox Vault backup")
         val salt = ByteArray(16).also { dis.readFully(it) }
-        val wrapped = ByteArray(dis.readInt()).also { dis.readFully(it) }
+        val wrappedLen = dis.readInt()
+        if (wrappedLen !in 1..4096) throw IOException("This is not a valid Nox Vault backup")
+        val wrapped = ByteArray(wrappedLen).also { dis.readFully(it) }
         val backupKey = try {
             VaultCrypto.openBlob(VaultCrypto.deriveKey(password, salt, iter), wrapped)
         } catch (e: Exception) { throw WrongBackupPasswordException() }
 
         itemsDir.mkdirs()
         val count = dis.readInt()
+        if (count < 0 || count > 1_000_000) throw IOException("Backup is damaged")
         var added = 0
         repeat(count) {
-            val meta = VaultItem.fromJson(JSONObject(dis.readUTF()))
+            val metaLen = dis.readInt()
+            if (metaLen !in 1..65536) throw IOException("Backup is damaged")
+            val metaBytes = ByteArray(metaLen).also { dis.readFully(it) }
+            val meta = VaultItem.fromJson(JSONObject(String(VaultCrypto.openBlob(backupKey, metaBytes))))
+            if (!UUID_RE.matches(meta.id)) throw IOException("Backup is damaged")
             val thumbLen = dis.readLong()
+            if (thumbLen < 0 || thumbLen > 8L * 1024 * 1024) throw IOException("Backup is damaged")
             val thumbPlain: ByteArray? = if (thumbLen > 0) {
                 val enc = ByteArray(thumbLen.toInt()).also { dis.readFully(it) }
                 try { VaultCrypto.decryptBytes(backupKey, enc) } catch (e: Exception) { null }
             } else null
             val itemLen = dis.readLong()
+            if (itemLen < 0) throw IOException("Backup is damaged")
             val limited = Limited(dis, itemLen)
             if (items.any { it.id == meta.id }) {
                 limited.drain()

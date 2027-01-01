@@ -22,7 +22,10 @@ object Session {
 
     fun shouldKeepUnlockedOnStop(): Boolean = SystemClock.elapsedRealtime() < externalUntil
 
+    /** True if an "external trip" was started and its allowance has run out. */
+    fun externalExpired(): Boolean = externalUntil != 0L && SystemClock.elapsedRealtime() > externalUntil
+
     fun clearExternalMark() {
-        externalUntil = 0
+        externalUntil = 0L
     }
 }

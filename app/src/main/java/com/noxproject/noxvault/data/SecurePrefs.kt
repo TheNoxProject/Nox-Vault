@@ -48,7 +48,9 @@ class SecurePrefs private constructor(private val app: Context) {
         }
         return try {
             create()
-        } catch (e: Exception) {
+        } catch (first: Exception) {
+            // A transient Keystore hiccup must not erase the PIN: try once more before starting clean.
+            try { Thread.sleep(400); return create() } catch (_: Exception) { }
             // Keystore / file out of sync (e.g. after a restore): start clean instead of crash-looping.
             app.deleteSharedPreferences(FILE)
             try {
@@ -116,27 +118,40 @@ class SecurePrefs private constructor(private val app: Context) {
 
     // ---------------------------------------------------------------- brute-force limiter
 
+    /**
+     * Cooldown measured on the monotonic clock, so changing the phone's date can't skip it. After a reboot the
+     * monotonic clock restarts, so the wall clock is used then, but a date moved backwards never shortens it.
+     */
     fun lockoutRemainingMs(): Long {
-        val until = sp.getLong("lockout_until", 0L)
-        return (until - System.currentTimeMillis()).coerceIn(0L, 300_000L)
+        val dur = sp.getLong("lockout_dur", 0L)
+        if (dur <= 0L) return 0L
+        val setElapsed = sp.getLong("lockout_set_elapsed", 0L)
+        val setWall = sp.getLong("lockout_set_wall", 0L)
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val passed = if (nowElapsed >= setElapsed) nowElapsed - setElapsed
+        else if (nowWall >= setWall) nowWall - setWall else 0L
+        return (dur - passed).coerceIn(0L, 300_000L)
     }
 
     /** 5 consecutive failures -> 30 s cooldown (doubles on repeated rounds, capped at 5 min). */
     fun registerFailure() {
         var fails = sp.getInt("fails", 0) + 1
         var rounds = sp.getInt("rounds", 0)
-        var until = sp.getLong("lockout_until", 0L)
+        val ed = sp.edit()
         if (fails >= 5) {
             rounds += 1
             val dur = minOf(30_000L shl (rounds - 1).coerceAtMost(4), 300_000L)
-            until = System.currentTimeMillis() + dur
+            ed.putLong("lockout_dur", dur)
+                .putLong("lockout_set_elapsed", android.os.SystemClock.elapsedRealtime())
+                .putLong("lockout_set_wall", System.currentTimeMillis())
             fails = 0
         }
-        sp.edit().putInt("fails", fails).putInt("rounds", rounds).putLong("lockout_until", until).apply()
+        ed.putInt("fails", fails).putInt("rounds", rounds).apply()
     }
 
     fun registerSuccess() {
-        sp.edit().putInt("fails", 0).putInt("rounds", 0).putLong("lockout_until", 0L).apply()
+        sp.edit().putInt("fails", 0).putInt("rounds", 0).putLong("lockout_dur", 0L).apply()
     }
 
     fun attemptsLeft(): Int = (5 - sp.getInt("fails", 0)).coerceIn(0, 5)
