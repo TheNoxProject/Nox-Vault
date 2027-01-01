@@ -35,7 +35,7 @@ Choose any installed app and switch it on. The next time someone opens it, a bla
 The Vault tab is a separate, stricter safe for photos, videos and documents.
 
 - **Encrypted on your phone**: every file is encrypted with AES-256 before it is stored. Files are decrypted only in memory while you look at them
-- **Opens only with your app PIN or your fingerprint**, every single time, even if Nox Vault is already open. The recovery key, the security question and the hidden fallback tap never open the Vault
+- **Opens only with your app PIN or your fingerprint**, every single time, even if Nox Vault is already open. The recovery key, the security question and the phone screen lock fallback never open the Vault
 - **Verified import**: each file is copied in, decrypted again and compared with the original before you are offered the chance to delete the originals from your gallery
 - **Photos, videos and documents** in one place, sorted into All, Photos, Videos, Docs and Bin. Video plays straight from the encrypted file with a seek bar
 - **Viewer** with swipe, pinch-to-zoom and double-tap zoom
@@ -83,7 +83,7 @@ App Lock has three ways back in. None of them opens the Photo Vault.
 
 1. **Recovery key**: a 12-character key (like `XXXX-XXXX-XXXX`) shown once during setup. Save it somewhere safe and offline
 2. **Security question**: an optional question and answer only you know
-3. **Phone screen lock**: a hidden fallback that uses your phone's own PIN, pattern or fingerprint. Tap the lock icon on the lock screen 10 times within 5 seconds. You can turn this off in Settings
+3. **Phone screen lock**: a hidden fallback that uses your phone's own PIN, pattern or fingerprint. You can turn this off in Settings
 
 ---
 
